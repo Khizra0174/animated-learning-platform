@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lesson 1: How a Request Travels — Lesson Player Prototype</title>
+<!--
+  Prototype for the animated learning platform (blueprint, Nov 2026).
+  Proves the blueprint's core idea (§5-6): a lesson is DATA (the LESSON
+  object below, following the blueprint's JSON schema), and the player
+  renders it. No lesson needs custom code — add a lesson by adding JSON.
+  Primitives used here: Node, Flow/Packet, Counter, Quiz, Recap (§6).
+  Player spec covered: Next/Back, progress bar + step dots, keyboard
+  (arrows, Space = pause, R = replay), auto-playing loop per step,
+  reduced-motion support, dark/light mode, local progress resume.
+  Open this file in any browser — no build step, no server needed.
+-->
+<style>
+  :root{--bg:#f6f4ef;--card:#fff;--ink:#1c2430;--muted:#667085;--line:#e4e0d6;--accent:#2563eb;--accent-soft:#dbeafe;--good:#15803d;--bad:#b91c1c;--chip:#eef2f7}
+  [data-theme="dark"]{--bg:#0f172a;--card:#1e293b;--ink:#f1f5f9;--muted:#94a3b8;--line:#334155;--accent:#60a5fa;--accent-soft:#1e3a5f;--good:#4ade80;--bad:#f87171;--chip:#0f172a}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+  header{max-width:960px;margin:0 auto;padding:20px 16px 0;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header .crumb{font-size:13px;color:var(--muted)}
+  header h1{font-size:20px;margin:4px 0 0}
+  button{font:inherit;cursor:pointer}
+  .icon-btn{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:7px 12px;color:var(--ink)}
+  main{max-width:960px;margin:0 auto;padding:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px}
+  .progress{height:8px;background:var(--chip);border-radius:99px;overflow:hidden;margin:0 0 6px}
+  .progress>div{height:100%;background:var(--accent);width:0%;transition:width .35s}
+  .meta{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-bottom:14px}
+  .dots{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}
+  .dots button{width:26px;height:26px;border-radius:50%;border:1px solid var(--line);background:var(--chip);color:var(--muted);font-size:12px;padding:0}
+  .dots button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .dots button.done{background:var(--accent-soft);color:var(--accent);border-color:var(--accent-soft)}
+  .layout{display:grid;grid-template-columns:1.15fr .85fr;gap:20px}
+  @media (max-width:720px){.layout{grid-template-columns:1fr}}
+  svg.scene{width:100%;height:auto;display:block;background:var(--chip);border-radius:12px}
+  .node-label{font:600 13px system-ui,sans-serif;fill:var(--ink)}
+  .node-sub{font:11px system-ui,sans-serif;fill:var(--muted)}
+  .flow-label{font:11px system-ui,sans-serif;fill:var(--muted)}
+  .counters{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+  .counter{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .counter .v{font-size:22px;font-weight:700}
+  .counter .l{font-size:12px;color:var(--muted)}
+  .key{margin-top:14px;border-left:4px solid var(--accent);background:var(--accent-soft);border-radius:0 10px 10px 0;padding:10px 12px;font-size:14px}
+  .key b{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px}
+  h2{font-size:22px;margin:0 0 8px}
+  p.body{font-size:15px;line-height:1.65;color:var(--ink);margin:0 0 10px}
+  .nav{display:flex;gap:10px;margin-top:18px}
+  .nav button{flex:1;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+  .nav button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .nav button:disabled{opacity:.45;cursor:not-allowed}
+  .hint{font-size:12px;color:var(--muted);margin-top:10px;text-align:center}
+  .quiz button.opt{display:block;width:100%;text-align:left;margin:8px 0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+  .quiz button.opt.correct{border-color:var(--good);background:color-mix(in srgb,var(--good) 12%,transparent)}
+  .quiz button.opt.wrong{border-color:var(--bad);opacity:.7}
+  .explain{font-size:14px;line-height:1.6;margin-top:10px}
+  .playground{margin-top:12px;border:1px dashed var(--accent);border-radius:10px;padding:12px}
+  .playground label{font-size:13px;font-weight:600}
+  .playground input[type=range]{width:100%}
+  .recap li{line-height:1.7}
+  .pill{display:inline-block;font-size:12px;background:var(--chip);border-radius:99px;padding:3px 10px;color:var(--muted);margin-right:6px}
+  footer{max-width:960px;margin:0 auto;padding:0 16px 28px;font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body data-theme="light">
+<header>
+  <div>
+    <div class="crumb">System Design &rsaquo; Foundations &rsaquo; Lesson 1 &middot; Beginner &middot; ~10 min</div>
+    <h1>How a Request Travels</h1>
+  </div>
+  <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle dark mode">&#9789; Dark / light</button>
+</header>
+<main>
+  <div class="card">
+    <div class="progress" aria-hidden="true"><div id="bar"></div></div>
+    <div class="meta"><span id="stepLabel"></span><span id="pct"></span></div>
+    <div class="dots" id="dots" role="tablist" aria-label="Steps"></div>
+    <div class="layout">
+      <div>
+        <svg class="scene" id="scene" viewBox="0 0 800 340" role="img" aria-label="Animated system diagram"></svg>
+        <div class="counters" id="counters"></div>
+        <div class="playground" id="playground" hidden>
+          <label for="hitRate">Try it: cache hit rate &mdash; <span id="hitVal">80%</span></label>
+          <input type="range" id="hitRate" min="0" max="100" value="80" step="5">
+          <div style="font-size:13px;color:var(--muted)">At 1,000 requests/sec, <span id="dbReads">200</span> reach the database. Drag the slider and watch the load move.</div>
+        </div>
+      </div>
+      <div>
+        <span class="pill" id="kindPill"></span>
+        <h2 id="stepTitle"></h2>
+        <p class="body" id="stepBody"></p>
+        <div id="quizBox" class="quiz" hidden></div>
+        <div class="key" id="keyBox"><b>Key idea</b><span id="keyIdea"></span></div>
+        <div class="nav">
+          <button id="backBtn" type="button">&larr; Back</button>
+          <button id="pauseBtn" type="button">Pause</button>
+          <button id="nextBtn" type="button" class="primary">Next &rarr;</button>
+        </div>
+        <div class="hint">Keyboard: &larr; &rarr; to move &middot; Space to pause &middot; R to replay this step</div>
+      </div>
+    </div>
+  </div>
+</main>
+<footer>
+  Prototype &mdash; Lesson 1 of the 12-lesson MVP in the blueprint. Lesson content is original wording written for this
+  prototype; the lesson itself is data (see the <code>LESSON</code> object in this file). Progress is stored only in
+  this browser (localStorage), as the MVP specifies.
+</footer>
+
+<script>
+"use strict";
+/* ---- Lesson data: the blueprint §5 schema. A new lesson = a new object like this. ---- */
+const LESSON = {
+  id: "how-a-request-travels", course: "system-design", module: "foundations",
+  title: "How a Request Travels", level: "beginner", minutes: 10,
+  outcomes: ["Trace a request from browser to database and back",
+             "Explain what a load balancer and a cache actually do",
+             "Spot the single point of failure in a one-server design"],
+  steps: [
+    { kind:"scene", title:"One request, one journey",
+      body:"You tap a link. Somewhere, a server has to answer — but the request does not teleport there. It travels through a small chain of machines, and every link in that chain can help or hurt. This lesson follows one request the whole way.",
+      keyIdea:"A system is a journey, not a single machine.",
+      scene:{ nodes:[
+        {id:"client",type:"client",x:90,y:170,label:"You",sub:"browser"},
+        {id:"lb",type:"lb",x:300,y:170,label:"Load balancer",sub:"traffic cop"},
+        {id:"server",type:"server",x:510,y:170,label:"Server",sub:"runs the app"},
+        {id:"db",type:"db",x:700,y:170,label:"Database",sub:"the truth"}],
+        flows:[{from:"client",to:"lb"},{from:"lb",to:"server"},{from:"server",to:"db"}],
+        counters:[{label:"Hops in the journey",value:"4"},{label:"Moving parts",value:"4"}] } },
+    { kind:"scene", title:"The client sends a request",
+      body:"Your browser packages the tap into an HTTP request — 'GET /profile' — and sends it across the internet. It does not know or care which server will answer. That ignorance is a feature: it lets the system change behind the scenes.",
+      keyIdea:"The client asks for a result, not a specific machine.",
+      scene:{ nodes:[
+        {id:"client",type:"client",x:90,y:170,label:"You",sub:"GET /profile"},
+        {id:"lb",type:"lb",x:300,y:170,label:"Load balancer",sub:"waiting"},
+        {id:"server",type:"server",x:510,y:170,label:"Server",sub:"idle"},
+        {id:"db",type:"db",x:700,y:170,label:"Database",sub:"idle"}],
+        flows:[{from:"client",to:"lb",packets:5,speed:1.6}],
+        counters:[{label:"Request size",value:"~1 KB"},{label:"Time so far",value:"0 ms"}] } },
+    { kind:"scene", title:"The load balancer picks a server",
+      body:"The request lands on a load balancer, whose only job is choosing a healthy server. With two servers behind it, it can send this request to Server A and the next to Server B — spreading the load so no single machine melts.",
+      keyIdea:"One front door, many machines behind it.",
+      scene:{ nodes:[
+        {id:"client",type:"client",x:90,y:90,label:"You",sub:"waiting"},
+        {id:"lb",type:"lb",x:300,y:170,label:"Load balancer",sub:"round robin"},
+        {id:"srvA",type:"server",x:540,y:90,label:"Server A",sub:"healthy"},
+        {id:"srvB",type:"server",x:540,y:250,label:"Server B",sub:"healthy"},
+        {id:"db",type:"db",x:700,y:170,label:"Database",sub:"shared"}],
+        flows:[{from:"client",to:"lb",packets:3,speed:2},{from:"lb",to:"srvA",packets:4,speed:1.6}],
+        counters:[{label:"Servers behind the balancer",value:"2"},{label:"Load on Server A",value:"50%"}] } },
+    { kind:"scene", title:"The server needs data — ask the cache first",
+      body:"Server A cannot answer from memory alone; it needs your profile. Before touching the database, it checks the cache — a fast, small memory that remembers recent answers. A database query is expensive; a cache lookup is almost free.",
+      keyIdea:"Check the cheap memory before the expensive one.",
+      scene:{ nodes:[
+        {id:"client",type:"client",x:90,y:170,label:"You",sub:"waiting"},
+        {id:"lb",type:"lb",x:280,y:170,label:"Load balancer",sub:"done"},
+        {id:"server",type:"server",x:470,y:170,label:"Server A",sub:"needs profile"},
+        {id:"cache",type:"cache",x:640,y:90,label:"Cache",sub:"fast memory"},
+        {id:"db",type:"db",x:640,y:250,label:"Database",sub:"slow, true"}],
+        flows:[{from:"server",to:"cache",packets:4,speed:1.4}],
+        counters:[{label:"Cache lookup",value:"~1 ms"},{label:"Database query",value:"~50 ms"}] } },
+    { kind:"scene", title:"Cache hit — the fast path",
+      body:"The profile was requested minutes ago, so the cache still holds it. Server A gets the answer in about a millisecond and never touches the database. This is the whole point of a cache: repeat requests should not repeat the work.",
+      keyIdea:"A cache only helps if requests repeat.",
+      playground:true,
+      scene:{ nodes:[
+        {id:"client",type:"client",x:90,y:170,label:"You",sub:"waiting"},
+        {id:"lb",type:"lb",x:280,y:170,label:"Load balancer",sub:"done"},
+        {id:"server",type:"server",x:470,y:170,label:"Server A",sub:"answering"},
+        {id:"cache",type:"cache",x:640,y:90,label:"Cache",sub:"HIT ✓"},
+        {id:"db",type:"db",x:640,y:250,label:"Database",sub:"untouched"}],
+        flows:[{from:"cache",to:"server",packets:4,speed:1.2}],
+        counters:[{label:"Cache hit rate",value:"80%"},{label:"DB reads / sec",value:"200"}] } },
+    { kind:"scene", title:"Cache miss — fall back to the database",
+      body:"Sometimes the answer is not cached — a first visit, or data that changed. Then the server pays the full price: a database query. It takes ~50 ms instead of ~1 ms, and the database feels the load. That cost is why the next step matters.",
+      keyIdea:"A miss is normal. A miss on every request is a design bug.",
+      scene:{ nodes:[
+        {id:"client",type:"client",x:90,y:170,label:"You",sub:"waiting"},
+        {id:"lb",type:"lb",x:280,y:170,label:"Load balancer",sub:"done"},
+        {id:"server",type:"server",x:470,y:170,label:"Server A",sub:"waiting on DB"},
+        {id:"cache",type:"cache",x:640,y:90,label:"Cache",sub:"MISS ✕"},
+        {id:"db",type:"db",x:640,y:250,label:"Database",sub:"reading…"}],
+        flows:[{from:"server",to:"db",packets:3,speed:2.2}],
+        counters:[{label:"This request",value:"~50 ms"},{label:"Cache misses",value:"20%"}] } },
+    { kind:"scene", title:"The database answers — and the cache remembers",
+      body:"The database returns the profile, and the server stores a copy in the cache before replying. The next identical request will be a hit. One slow query just bought speed for every request after it.",
+      keyIdea:"Every miss is a chance to make the next request fast.",
+      scene:{ nodes:[
+        {id:"client",type:"client",x:90,y:170,label:"You",sub:"waiting"},
+        {id:"lb",type:"lb",x:280,y:170,label:"Load balancer",sub:"done"},
+        {id:"server",type:"server",x:470,y:170,label:"Server A",sub:"caching it"},
+        {id:"cache",type:"cache",x:640,y:90,label:"Cache",sub:"stored ✓"},
+        {id:"db",type:"db",x:640,y:250,label:"Database",sub:"answered"}],
+        flows:[{from:"db",to:"server",packets:3,speed:1.8},{from:"server",to:"cache",packets:2,speed:2.4}],
+        counters:[{label:"DB reads saved next time",value:"1"},{label:"Cache now holds",value:"this profile"}] } },
+    { kind:"scene", title:"The response travels home",
+      body:"Server A sends the profile back through the same chain in reverse. Total time: a few milliseconds on a hit, ~50 ms on a miss. Your browser renders the page, and you never see any of this — which is exactly the point of a good system.",
+      keyIdea:"Fast on the common path, correct on the rare one.",
+      scene:{ nodes:[
+        {id:"client",type:"client",x:90,y:170,label:"You",sub:"profile ✓"},
+        {id:"lb",type:"lb",x:300,y:170,label:"Load balancer",sub:"passing through"},
+        {id:"server",type:"server",x:510,y:170,label:"Server A",sub:"200 OK"},
+        {id:"db",type:"db",x:700,y:170,label:"Database",sub:"done"}],
+        flows:[{from:"server",to:"client",packets:5,speed:1.5}],
+        counters:[{label:"Total time (hit)",value:"~4 ms"},{label:"Total time (miss)",value:"~55 ms"}] } },
+    { kind:"scene", title:"What if a server fails?",
+      body:"Server A goes down mid-afternoon. The load balancer's health checks notice within seconds and stop sending it traffic — every new request goes to Server B instead. Nobody's browser needs to know a machine died. That is why the balancer exists.",
+      keyIdea:"Redundancy only works if something notices the failure.",
+      scene:{ nodes:[
+        {id:"client",type:"client",x:90,y:90,label:"You",sub:"still waiting"},
+        {id:"lb",type:"lb",x:300,y:170,label:"Load balancer",sub:"rerouting"},
+        {id:"srvA",type:"server",x:540,y:90,label:"Server A",sub:"DOWN ✕",down:true},
+        {id:"srvB",type:"server",x:540,y:250,label:"Server B",sub:"healthy"},
+        {id:"db",type:"db",x:700,y:170,label:"Database",sub:"shared"}],
+        flows:[{from:"client",to:"lb",packets:3,speed:2},{from:"lb",to:"srvB",packets:4,speed:1.6}],
+        counters:[{label:"Failed requests",value:"0"},{label:"Time to reroute",value:"~2 s"}] } },
+    { kind:"quiz", title:"Quick check",
+      body:"One request arrives and the cache holds the answer. Which machine does the least work on this request?",
+      keyIdea:"If you said the database — right. A hit means it never gets asked.",
+      quiz:{ options:["The database","The load balancer","The cache","The browser"],
+             answer:0,
+             explanation:"On a cache hit the database is never touched — that is the saving. The load balancer still routes, the cache still looks the answer up, and the browser still renders the result." } },
+    { kind:"recap", title:"Recap — you can now trace a request",
+      body:"You followed one request from browser to database and back. The chain — client, load balancer, server, cache, database — is the skeleton every later lesson builds on.",
+      keyIdea:"Next lesson: Latency & Throughput — how fast is fast enough?",
+      scene:{ nodes:[
+        {id:"client",type:"client",x:90,y:170,label:"You",sub:"browser"},
+        {id:"lb",type:"lb",x:300,y:170,label:"Load balancer",sub:"traffic cop"},
+        {id:"server",type:"server",x:510,y:170,label:"Server",sub:"runs the app"},
+        {id:"db",type:"db",x:700,y:170,label:"Database",sub:"the truth"}],
+        flows:[{from:"client",to:"lb"},{from:"lb",to:"server"},{from:"server",to:"db"}],
+        counters:[{label:"Hops traced",value:"4"},{label:"Concepts met",value:"5"}] } }
+  ]
+};
+
+/* ---- Player ---- */
+const $ = id => document.getElementById(id);
+const svgNS = "http://www.w3.org/2000/svg";
+const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+let idx = 0, paused = reduced;
+const storeKey = "alp-progress:" + LESSON.id;
+try { const saved = JSON.parse(localStorage.getItem(storeKey) || "{}"); if (Number.isInteger(saved.step) && saved.step >= 0 && saved.step < LESSON.steps.length) idx = saved.step; } catch(e) {}
+
+const ICONS = { client:"◉", lb:"⇄", server:"▣", cache:"⚡", db:"▤" };
+const COLORS = { client:"#2563eb", lb:"#7c3aed", server:"#0891b2", cache:"#ca8a04", db:"#15803d" };
+
+function nodeXY(n){ return {x:n.x, y:n.y}; }
+function render(){
+  document.querySelectorAll("ul.recap").forEach(e=>e.remove());
+  const step = LESSON.steps[idx];
+  const total = LESSON.steps.length;
+  $("bar").style.width = ((idx+1)/total*100) + "%";
+  $("stepLabel").textContent = "Step " + (idx+1) + " of " + total;
+  $("pct").textContent = Math.round((idx+1)/total*100) + "% complete";
+  $("kindPill").textContent = step.kind === "scene" ? "Animated scene" : step.kind === "quiz" ? "Quiz" : "Recap";
+  $("stepTitle").textContent = step.title;
+  $("stepBody").textContent = step.body;
+  $("keyIdea").textContent = step.keyIdea;
+  $("backBtn").disabled = idx === 0;
+  $("nextBtn").textContent = idx === total-1 ? "Finish lesson ✓" : "Next →";
+  $("pauseBtn").textContent = paused ? "Play" : "Pause";
+  // dots
+  const dots = $("dots"); dots.innerHTML = "";
+  LESSON.steps.forEach((s,i)=>{
+    const b = document.createElement("button");
+    b.type="button"; b.textContent = i+1;
+    b.className = i===idx ? "on" : (i<idx ? "done" : "");
+    b.setAttribute("aria-label","Go to step "+(i+1)+": "+s.title);
+    b.onclick = ()=>{ idx=i; save(); render(); };
+    dots.appendChild(b);
+  });
+  // scene
+  const svg = $("scene"); svg.innerHTML = "";
+  const sc = step.scene;
+  if (sc){
+    const byId = {}; sc.nodes.forEach(n=>byId[n.id]=n);
+    sc.flows.forEach(f=>{
+      const a=byId[f.from], b=byId[f.to]; if(!a||!b) return;
+      const line = document.createElementNS(svgNS,"line");
+      line.setAttribute("x1",a.x); line.setAttribute("y1",a.y);
+      line.setAttribute("x2",b.x); line.setAttribute("y2",b.y);
+      line.setAttribute("stroke","#94a3b8"); line.setAttribute("stroke-width","2");
+      line.setAttribute("stroke-dasharray","6 6");
+      svg.appendChild(line);
+      const n = f.packets || 3, dur = f.speed || 2;
+      for (let i=0;i<n;i++){
+        const c = document.createElementNS(svgNS,"circle");
+        c.setAttribute("r","6"); c.setAttribute("fill","#2563eb");
+        const m = document.createElementNS(svgNS,"animateMotion");
+        m.setAttribute("dur", dur+"s"); m.setAttribute("repeatCount","indefinite");
+        m.setAttribute("begin", (i*dur/n)+"s");
+        m.setAttribute("path", "M "+a.x+" "+a.y+" L "+b.x+" "+b.y);
+        c.appendChild(m); svg.appendChild(c);
+      }
+      const mid = document.createElementNS(svgNS,"text");
+      mid.setAttribute("x",(a.x+b.x)/2); mid.setAttribute("y",(a.y+b.y)/2-10);
+      mid.setAttribute("text-anchor","middle"); mid.setAttribute("class","flow-label");
+      mid.textContent = f.label || ""; svg.appendChild(mid);
+    });
+    sc.nodes.forEach(nd=>{
+      const g = document.createElementNS(svgNS,"g");
+      const r = document.createElementNS(svgNS,"rect");
+      r.setAttribute("x",nd.x-62); r.setAttribute("y",nd.y-34);
+      r.setAttribute("width","124"); r.setAttribute("height","68"); r.setAttribute("rx","12");
+      r.setAttribute("fill", nd.down ? "#fee2e2" : "var(--card)");
+      r.setAttribute("stroke", nd.down ? "#b91c1c" : (COLORS[nd.type]||"#64748b"));
+      r.setAttribute("stroke-width","2");
+      g.appendChild(r);
+      const ic = document.createElementNS(svgNS,"text");
+      ic.setAttribute("x",nd.x); ic.setAttribute("y",nd.y-8); ic.setAttribute("text-anchor","middle");
+      ic.setAttribute("font-size","18"); ic.textContent = ICONS[nd.type]||"●"; g.appendChild(ic);
+      const lb = document.createElementNS(svgNS,"text");
+      lb.setAttribute("x",nd.x); lb.setAttribute("y",nd.y+10); lb.setAttribute("text-anchor","middle");
+      lb.setAttribute("class","node-label"); lb.textContent = nd.label; g.appendChild(lb);
+      const sb = document.createElementNS(svgNS,"text");
+      sb.setAttribute("x",nd.x); sb.setAttribute("y",nd.y+26); sb.setAttribute("text-anchor","middle");
+      sb.setAttribute("class","node-sub"); sb.textContent = nd.sub||""; g.appendChild(sb);
+      svg.appendChild(g);
+    });
+  }
+  // counters
+  const cc = $("counters"); cc.innerHTML = "";
+  (step.scene?.counters || []).forEach(c=>{
+    const d = document.createElement("div"); d.className="counter";
+    d.innerHTML = "<div class='v'></div><div class='l'></div>";
+    d.querySelector(".v").textContent = c.value; d.querySelector(".l").textContent = c.label;
+    cc.appendChild(d);
+  });
+  // playground (cache hit-rate slider, blueprint §4 / ticket E-05)
+  $("playground").hidden = !step.playground;
+  if (step.playground) updatePlayground();
+  // quiz
+  const qb = $("quizBox");
+  if (step.kind === "quiz" && step.quiz){
+    qb.hidden = false; qb.innerHTML = "";
+    step.quiz.options.forEach((opt,i)=>{
+      const b = document.createElement("button");
+      b.type="button"; b.className="opt"; b.textContent = opt;
+      b.onclick = ()=>{
+        [...qb.querySelectorAll(".opt")].forEach((x,j)=>{
+          x.disabled = true;
+          if (j===step.quiz.answer) x.classList.add("correct");
+          else if (j===i) x.classList.add("wrong");
+        });
+        const e = document.createElement("div"); e.className="explain";
+        e.textContent = (i===step.quiz.answer ? "Correct. " : "Not quite — the answer is " + step.quiz.options[step.quiz.answer] + ". ") + step.quiz.explanation;
+        qb.appendChild(e);
+      };
+      qb.appendChild(b);
+    });
+  } else qb.hidden = true;
+  // recap checklist
+  if (step.kind === "recap"){
+    const ul = document.createElement("ul"); ul.className="recap";
+    LESSON.outcomes.forEach(o=>{ const li=document.createElement("li"); li.textContent="✓ "+o; ul.appendChild(li); });
+    $("stepBody").after(ul);
+    // remove checklist from previous renders (only one exists because body is re-set each render — guard by id)
+  }
+  applyPause();
+}
+function applyPause(){
+  const svg = $("scene");
+  try { if (paused) svg.pauseAnimations(); else svg.unpauseAnimations(); } catch(e) {}
+  $("pauseBtn").textContent = paused ? "Play" : "Pause";
+}
+function save(){ try { localStorage.setItem(storeKey, JSON.stringify({step: idx, at: Date.now()})); } catch(e) {} }
+function go(d){
+  idx = Math.max(0, Math.min(LESSON.steps.length-1, idx+d));
+  // remove any recap checklist left from a previous render
+  document.querySelectorAll("ul.recap").forEach(e=>e.remove());
+  save(); render();
+}
+function updatePlayground(){
+  const hit = parseInt($("hitRate").value, 10);
+  $("hitVal").textContent = hit + "%";
+  $("dbReads").textContent = Math.round(1000 * (100-hit)/100);
+  const counters = document.querySelectorAll("#counters .counter .v");
+  if (counters[0]) counters[0].textContent = hit + "%";
+  if (counters[1]) counters[1].textContent = String(Math.round(1000 * (100-hit)/100));
+}
+$("hitRate").addEventListener("input", updatePlayground);
+$("nextBtn").onclick = ()=>{
+  document.querySelectorAll("ul.recap").forEach(e=>e.remove());
+  if (idx === LESSON.steps.length-1){ alert("Lesson complete — nice work. In the real product this is where email capture and the share card appear (blueprint Day 14 / Week 4)."); return; }
+  go(1);
+};
+$("backBtn").onclick = ()=>go(-1);
+$("pauseBtn").onclick = ()=>{ paused=!paused; applyPause(); };
+$("themeBtn").onclick = ()=>{
+  const b = document.body;
+  b.dataset.theme = b.dataset.theme === "dark" ? "light" : "dark";
+  try { localStorage.setItem("alp-theme", b.dataset.theme); } catch(e) {}
+};
+try { const t = localStorage.getItem("alp-theme"); if (t) document.body.dataset.theme = t; } catch(e) {}
+document.addEventListener("keydown", e=>{
+  if (e.target && (e.target.tagName==="INPUT")) return;
+  if (e.key==="ArrowRight") go(1);
+  else if (e.key==="ArrowLeft") go(-1);
+  else if (e.key===" "){ e.preventDefault(); paused=!paused; applyPause(); }
+  else if (e.key==="r" || e.key==="R"){ render(); }
+});
+render();
+</script>
+</body>
+</html>
